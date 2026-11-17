@@ -110,6 +110,42 @@ module EDPhysiologyMod
   use PRTLossFluxesMod, only : PRTReproRelease
   use PRTGenericMod, only : StorageNutrientTarget
 
+  ! Junyan added hydro variables 07-30,2025
+  use FatesHydraulicsMemMod, only: use_2d_hydrosolve
+  use FatesHydraulicsMemMod, only: ed_site_hydr_type
+  use FatesHydraulicsMemMod, only: ed_cohort_hydr_type
+  use FatesHydraulicsMemMod, only: n_hypool_plant
+  use FatesHydraulicsMemMod, only: n_hypool_leaf
+  use FatesHydraulicsMemMod, only: n_hypool_tot
+  use FatesHydraulicsMemMod, only: n_hypool_stem
+  use FatesHydraulicsMemMod, only: n_hypool_troot
+  use FatesHydraulicsMemMod, only: n_hypool_aroot
+  use FatesHydraulicsMemMod, only: n_plant_media
+  use FatesHydraulicsMemMod, only: nshell
+  use FatesHydraulicsMemMod, only: n_hypool_ag
+  use FatesHydraulicsMemMod, only: stomata_p_media
+  use FatesHydraulicsMemMod, only: leaf_p_media
+  use FatesHydraulicsMemMod, only: stem_p_media
+  use FatesHydraulicsMemMod, only: troot_p_media
+  use FatesHydraulicsMemMod, only: aroot_p_media
+  use FatesHydraulicsMemMod, only: rhiz_p_media
+  use FatesHydraulicsMemMod, only: nlevsoi_hyd_max
+  use FatesHydraulicsMemMod, only: rwccap, rwcft
+  use FatesHydraulicsMemMod, only: ignore_layer1
+  use FatesHydraulicsMemMod,  only : useSalinity 
+  use FatesHydraulicsMemMod,  only : don
+  use FatesHydraulicsMemMod,  only : doff    
+  use FatesHydraulicsMemMod,  only : dtrimming   
+
+  use elm_time_manager  , only : get_days_per_year, &
+                                 get_curr_date,     &
+                                 get_ref_date,      &
+                                 timemgr_datediff,  &
+                                 is_beg_curr_day,   &
+                                 get_step_size,     &  ! time step in second
+                                 get_nstep
+
+
   implicit none
   private
 
@@ -126,6 +162,9 @@ module EDPhysiologyMod
   public :: SeedIn
 
   logical, parameter :: debug  = .false. ! local debug flag
+  
+  logical, parameter :: debug_JD = .true. ! local debug flag for hydro drought leaf trim by Junyan
+  
   character(len=*), parameter, private :: sourcefile = &
        __FILE__
 
@@ -696,6 +735,8 @@ contains
     ! !DESCRIPTION:
     ! Phenology.
     !
+    ! Junyan added drought leaf loss process for FATES-Hydro, July 7th., 2025
+    ! 
     ! !USES:
     use FatesConstantsMod, only : tfrz => t_water_freeze_k_1atm
     use EDParamsMod, only : ED_val_phen_drought_threshold, ED_val_phen_doff_time
@@ -708,6 +749,10 @@ contains
     type(ed_site_type), intent(inout), target :: currentSite
     type(bc_in_type),   intent(in)            :: bc_in
 
+    ! Junyan added 08-01, 2025
+    type (ed_cohort_type) , pointer :: currentCohort
+    type (ed_cohort_hydr_type) , pointer :: ccohort_hydr
+    integer  :: ipft                  ! pft index    
     !
     ! !LOCAL VARIABLES:
 
@@ -732,6 +777,32 @@ contains
     integer  :: ncdstart          ! beginning of counting period for chilling degree days.
     integer  :: gddstart          ! beginning of counting period for growing degree days.
     real(r8) :: temp_in_C         ! daily averaged temperature in celcius
+    
+    ! Junyan added variables for drought trimming of Hydro mode
+
+    real(r8) :: mean_LWP      ! state variable Mean leaf water potential (MPa)
+    real(r8) :: sigma_LWP     ! Parameter, Std dev of LWP (MPa)
+    real(r8) :: LWP_cr        ! Parameter, Critical threshold (MPa)
+    real(r8) :: psi_cr        ! parameter for leaf growing, (Mpa)
+                               ! water status value above which plant do not experience water streee
+    integer  :: wetdays_thr   ! Parameter, number of continues wet days (no drought stress days) when reached will trig leaf growth in droguth leaf trim
+    integer  :: wetdays
+
+    real(r8) :: dbh   
+    real(r8) :: target_leaf_c                  
+    real(r8) :: psi_stem    
+    real(r8) :: psi_troot_dailyacc
+    real(r8) :: psi_troot_dailymean
+    real(r8) :: stem_drop_fraction
+
+
+    real(r8)  ::  stress_trim   ! Parametr, whenther the pft is stress trim or not 
+
+    real(r8) :: frac_trim ! Fraction of leaves below threshold water potential and to be trimmed
+    integer  :: nstep_perday = 48  ! number of time steps per day, 24 hours / 0.5 hour = 48, given elm run in 30 minutes step. 
+    
+    ! end of JD addition
+    
 
     integer, parameter :: canopy_leaf_lifespan = 365    ! Maximum lifespan of drought decid leaves
 
@@ -981,6 +1052,8 @@ contains
        dayssincedleafoff = model_day_int - currentSite%dleafoffdate
     endif
 
+    ! Junyan added the if else opion 
+    
     ! the leaves are on. How long have they been on?
     if (model_day_int < currentSite%dleafondate) then
        dayssincedleafon = model_day_int - (currentSite%dleafondate-365)
@@ -989,6 +1062,7 @@ contains
     endif
 
     ! LEAF ON: DROUGHT DECIDUOUS WETNESS
+    ! when not use plant hydraulic mode: 
     ! Here, we used a window of oppurtunity to determine if we are
     ! close to the time when then leaves came on last year
 
@@ -998,74 +1072,258 @@ contains
     ! c) is the model day at least > 10 (let soil water spin-up)
     ! Note that cold-starts begin in the "leaf-on"
     ! status
-    if ( (currentSite%dstatus == phen_dstat_timeoff .or. &
-         currentSite%dstatus == phen_dstat_moistoff) .and. &
-         (model_day_int > numWaterMem) .and. &
-         (dayssincedleafon >= 365-30 .and. dayssincedleafon <= 365+30 ) .and. &
-         (dayssincedleafoff > ED_val_phen_doff_time) ) then
+    ! 
+    ! when plant hydraulic mode is on:   added by Junyan July, 2025 
+    ! 
+    ! 1. add stress_trim at PFT level, or  
+    ! 2. loop through patch and cohort
+    ! 3. leaf trimming: for each cohort, calculate trim fraction, if trim fraction > 5%, trim leaves and dstatus = off
+    ! 4. leaf grwoing: if dstatus = off and stem water potential  
+    ! 
+    !nstep = get_nstep()  ! calculate number of time step used to get mean from daily sum of psi_troot
+         
+    if (debug_JD) then
 
-       ! If leaves are off, and have been off for at least a few days
-       ! and the time is consistent with the correct
-       ! time window... test if the moisture conditions allow for leaf-on
+       write(fates_log(),*) 'hlm_model_day:', hlm_model_day
 
-       if ( mean_10day_liqvol >= ED_val_phen_drought_threshold ) then
-          currentSite%dstatus     = phen_dstat_moiston  ! set status to leaf-on
-          currentSite%dleafondate = model_day_int       ! save the model day we start flushing
-          dayssincedleafon        = 0
-       endif
-    endif
+    end if      
+    if (hlm_use_planthydro.eq.itrue) then 
+      if   (hlm_model_day > 1) then  
+      ! do not trim during the first 60 days since simulation starts to allow model adjustment    
+         ! trig leaf trimming when leaves are at on status 
+         
+         if (debug_JD) then
+  
+            write(fates_log(),*) 'hlm_model_day:', hlm_model_day
 
-    ! LEAF ON: DROUGHT DECIDUOUS TIME EXCEEDANCE
-    ! If we still haven't done budburst by end of window, then force it
+         end if  
+         cpatch => currentSite%oldest_patch
+     
+         do while(associated(cpatch))
+            currentCohort => cpatch%tallest
+            do while(associated(currentCohort))
+               
+               ipft = currentCohort%pft
+               ccohort_hydr => currentCohort%co_hydr
+               
+               
+               !mean_LWP = ccohort_hydr%psi_ag(1)
+               mean_LWP = ccohort_hydr%psi_leaf_dailyacc / real(max(ccohort_hydr%psi_acc_nsteps,1),r8)   ! Junyan/fix: divide by actual #steps accumulated, not hardcoded 48 (was the cause of the day-31 defoliation)
+               
+               wetdays = ccohort_hydr%wetdays  ! new cohort_hydr state variable used to determine whether to grow leaf 
+                                               ! count the days when cohort experience no drought stress after experience leaf trimming               
+               sigma_LWP = EDPftvarcon_inst%hydr_sigma_LWP(ipft)   ! new hydro parameter for leaf trimming
+               LWP_cr = EDPftvarcon_inst%hydr_LWP_cr(ipft)  ! new hydro parameter for leaf trimming, 
 
-    ! If the status is "phen_dstat_moistoff", it means this site currently has
-    ! leaves off due to actual moisture limitations.
-    ! So we trigger bud-burst at the end of the month since
-    ! last year's bud-burst.  If this is imposed, then we set the new
-    ! status to indicate bud-burst was forced by timing
+               psi_cr = EDPftvarcon_inst%hydr_psi_cr(ipft) ! new hydro parameter for leaf growing, 
+                                                                       ! water status value above which plant do not experience water streee
 
-    if( currentSite%dstatus == phen_dstat_moistoff ) then
-       if ( dayssincedleafon > 365+30 ) then
-          currentSite%dstatus     = phen_dstat_timeon ! force budburst!
-          currentSite%dleafondate = model_day_int     ! record leaf on date
-          dayssincedleafon        = 0
-       end if
-    end if
+               psi_stem = ccohort_hydr%psi_ag(stem_p_media)  
+               psi_troot_dailyacc = ccohort_hydr%psi_troot_dailyacc 
+               
+               !psi_troot_dailymean = ccohort_hydr%psi_troot
+               psi_troot_dailymean = psi_troot_dailyacc / real(max(ccohort_hydr%psi_acc_nsteps,1),r8) ! Junyan/fix: divide by actual #steps accumulated, not hardcoded 48
 
-    ! But if leaves are off due to time, then we enforce
-    ! a longer cool-down (because this is a perrenially wet system)
+               ! Junyan/fix: store daily means back to cohort fields so the *_dailymean history vars are populated (were always 0)
+               ccohort_hydr%psi_leaf_dailymean  = mean_LWP
+               ccohort_hydr%psi_troot_dailymean = psi_troot_dailymean
 
-    if(currentSite%dstatus == phen_dstat_timeoff ) then
-       if (dayssincedleafoff > min_daysoff_dforcedflush) then
-          currentSite%dstatus     = phen_dstat_timeon    ! force budburst!
-          currentSite%dleafondate = model_day_int        ! record leaf on date
-          dayssincedleafon        = 0
-       end if
-    end if
-
-    ! LEAF OFF: DROUGHT DECIDUOUS LIFESPAN - if the leaf gets to
-    ! the end of its useful life. A*, E*
-    ! i.e. Are the leaves rouhgly at the end of their lives?
-
-    if ( (currentSite%dstatus == phen_dstat_moiston .or. &
-         currentSite%dstatus == phen_dstat_timeon ) .and. &
-         (dayssincedleafon > canopy_leaf_lifespan) )then
-       currentSite%dstatus      = phen_dstat_timeoff    !alter status of site to 'leaves off'
-       currentSite%dleafoffdate = model_day_int         !record leaf on date
-    endif
-
-    ! LEAF OFF: DROUGHT DECIDUOUS DRYNESS - if the soil gets too dry,
-    ! and the leaves have already been on a while...
-
-    if ( (currentSite%dstatus == phen_dstat_moiston .or. &
-         currentSite%dstatus == phen_dstat_timeon ) .and. &
-         (model_day_int > numWaterMem) .and. &
-         (mean_10day_liqvol <= ED_val_phen_drought_threshold) .and. &
-         (dayssincedleafon > dleafon_drycheck ) ) then
-       currentSite%dstatus = phen_dstat_moistoff     ! alter status of site to 'leaves off'
-       currentSite%dleafoffdate = model_day_int      ! record leaf on date
-    endif
+                            
+               stress_trim = EDPftvarcon_inst%hydr_stress_trim(ipft)
+               wetdays_thr = EDPftvarcon_inst%hydr_wetdays_thr(ipft)  ! new hydro pft parameter
+                                                                 ! number of continue wetdays when reached will trig leaf growth
+               if (debug_JD) then
+                  write(fates_log(),*) 'cohort dbh:',  currentCohort%dbh
+                  write(fates_log(),*) 'stress_trim:', stress_trim
+                  write(fates_log(),*) 'itrue:', itrue
+                  write(fates_log(),*) 'ccohort_hydr%dleaf_stat:', ccohort_hydr%dleaf_stat
+                  write(fates_log(),*) 'don=:', don
+                  write(fates_log(),*) 'dtrimming=:', dtrimming
+                  write(fates_log(),*) 'doff=:', doff
+                  write(fates_log(),*) 'dleafoff_days=:', ccohort_hydr%dleafoff_days
+                     
+                  write(fates_log(),*) 'psi_troot_dailymean', psi_troot_dailymean                               
+                  write(fates_log(),*) 'psi_troot_dailyacc', psi_troot_dailyacc
+                  write(fates_log(),*) 'mean_LWP', mean_LWP       
+                  write(fates_log(),*) 'ccohort_hydr%psi_leaf_dailyacc: ', ccohort_hydr%psi_leaf_dailyacc                              
+                  write(fates_log(),*) 'psi_cr', psi_cr
+                  write(fates_log(),*) 'psi_stem', psi_stem
+                  write(fates_log(),*) 'wetdays_thr', wetdays_thr
+                  write(fates_log(),*) 'wetdays', ccohort_hydr%wetdays
+                  
+                      
+               end if                 
+           
+               ! once read the variable, then zero them for another day
+               ccohort_hydr%psi_leaf_dailyacc = 0.0_r8
+               ccohort_hydr%psi_troot_dailyacc = 0.0_r8
+               ccohort_hydr%psi_acc_nsteps = 0   ! Junyan/fix: reset step counter daily alongside the accumulators
+               
+                              
+               if (int(stress_trim) == itrue) then   ! trim leaf if the pft's stree_trim mode is on, else skip this routine
+                        
+                  store_c  = currentCohort%prt%GetState(store_organ, all_carbon_elements)
+                  leaf_c   = currentCohort%prt%GetState(leaf_organ, all_carbon_elements)
+                  sapw_c   = currentCohort%prt%GetState(sapw_organ, all_carbon_elements)
+                  struct_c = currentCohort%prt%GetState(struct_organ, all_carbon_elements)
+                  dbh      = currentCohort%dbh
+                                
+                  ! get target leaf carbon
+                  call bleaf(currentCohort%dbh, ipft, currentCohort%canopy_trim, target_leaf_c) 
+                      
+                  stem_drop_fraction = EDPftvarcon_inst%phen_stem_drop_fraction(ipft) 
+                                
+                  call CDF_lwp_Gaussian(mean_LWP, sigma_LWP, LWP_cr, frac_trim)
+                  ccohort_hydr%frac_trim = frac_trim
+                                 
+                  if (debug_JD) then
+                     write(fates_log(),*) 'frac_trim:', frac_trim
+                  end if                  
+               
+                  if ( ccohort_hydr%dleaf_stat == don .or.  ccohort_hydr%dleaf_stat == dtrimming) then
+                     ! trim leaf when frac_trim > 5%, then set leaf status to be trimming 
+                     if (frac_trim > 0.05) then  ! may add minimum leaf-on days to prevent too frequent trimming
+                        ! 1. trim leaf - call leaf trim routine
+                        if (leaf_c > (target_leaf_c * 0.05)) then  ! residual-leaf floor: stop trimming at 5% of target (was 0.02)
+                           call Hydro_dleaftrim(currentCohort, frac_trim)
+                           ccohort_hydr%dleaf_stat = dtrimming
+                           ccohort_hydr%dleafoff_days = 0
+                        else  ! when there is not much leaf left to be trimmed
+                           ccohort_hydr%dleafoff_days = ccohort_hydr%dleafoff_days + 1
+                           !ccohort_hydr%dleafon_days = 0 
+                        end if
+               
+                     else  ! when leaf dryness does not result in significant trimming
+                        if (ccohort_hydr%dleaf_stat == dtrimming) then
+                           if (ccohort_hydr%dleafoff_days >= 5) then
+                              ccohort_hydr%dleaf_stat = doff
+                           else
+                              ccohort_hydr%dleafoff_days = ccohort_hydr%dleafoff_days + 1
+                           end if
+                        end if    
+                     end if    ! (frac_trim > 0.05) 
+               
+                  elseif ( ccohort_hydr%dleaf_stat == doff) then  ! define condition of growing leaf 
+                                   
+                     ! under leaf off status, we allow 3 things: 
+                     ! 1) stay as leaf off: if frac_trim < 0.05, but water stress not low enough to grow leaf
+                     ! 2) change to leaf trimming: when frac_trim > 0.05 
+                     ! 3) change to leaf on: when water stress becomes low for continuous 5 days
+                     if (frac_trim < 0.05 .and. psi_troot_dailymean < psi_cr) then
+                        ! do nothing
+                        ccohort_hydr%dleafoff_days = ccohort_hydr%dleafoff_days + 1
+                     elseif (frac_trim > 0.05) then
+                        ccohort_hydr%dleaf_stat = dtrimming
+                        call Hydro_dleaftrim(currentCohort, frac_trim)
+               
+                     else
+                        if (psi_troot_dailymean >= psi_cr) then  ! whether the water status exceeds the critical value
+                           if (wetdays >= wetdays_thr) then      ! grow leaf if cumulative wet days exceed a threshold
+                              ! To do... add codes here 7-30, 2025 Junyan
+                              ! 1. growing leaf
+                              if (leaf_c < (target_leaf_c * 0.10)) then  ! flush trigger raised 0.05->0.10 so it still fires above the new 5% residual floor
+                                 write(fates_log(),*) 'growing leaf'
+                                 call Hydro_dleafon(currentCohort)   ! grow leaf back to 10% 
+                              end if
+               
+                              ! 2. reset wetdays
+                              ! 3. set leaf status to be growing
+                              ccohort_hydr%dleaf_stat     = don
+                              ccohort_hydr%wetdays        = 0
+                              ccohort_hydr%dleafoff_days  = 0
+                              ccohort_hydr%dleafon_days   = ccohort_hydr%dleafon_days + 1
+               
+                           else
+                              ccohort_hydr%wetdays = ccohort_hydr%wetdays + 1
+                           end if  
+                        else 
+                           ccohort_hydr%wetdays = 0
+                        end if  ! calculate wet_days                           
+                     end if 
+                  end if 
+               end if  ! end hydro drought leafonoff by Junyan
+                              
+               currentCohort => currentCohort%shorter
+            enddo !currentCohort
+     
+            cpatch => cpatch%younger
+     
+         enddo !currentPatch     
+          
+      end if           
+      ! == end of Junyan's modification       
     
+    else
+    
+          if ( (currentSite%dstatus == phen_dstat_timeoff .or. &
+               currentSite%dstatus == phen_dstat_moistoff) .and. &
+               (model_day_int > numWaterMem) .and. &
+               (dayssincedleafon >= 365-30 .and. dayssincedleafon <= 365+30 ) .and. &
+               (dayssincedleafoff > ED_val_phen_doff_time) ) then
+      
+             ! If leaves are off, and have been off for at least a few days
+             ! and the time is consistent with the correct
+             ! time window... test if the moisture conditions allow for leaf-on
+      
+             if ( mean_10day_liqvol >= ED_val_phen_drought_threshold ) then
+                currentSite%dstatus     = phen_dstat_moiston  ! set status to leaf-on
+                currentSite%dleafondate = model_day_int       ! save the model day we start flushing
+                dayssincedleafon        = 0
+             endif
+          endif
+      
+          ! LEAF ON: DROUGHT DECIDUOUS TIME EXCEEDANCE
+          ! If we still haven't done budburst by end of window, then force it
+      
+          ! If the status is "phen_dstat_moistoff", it means this site currently has
+          ! leaves off due to actual moisture limitations.
+          ! So we trigger bud-burst at the end of the month since
+          ! last year's bud-burst.  If this is imposed, then we set the new
+          ! status to indicate bud-burst was forced by timing
+      
+          if( currentSite%dstatus == phen_dstat_moistoff ) then
+             if ( dayssincedleafon > 365+30 ) then
+                currentSite%dstatus     = phen_dstat_timeon ! force budburst!
+                currentSite%dleafondate = model_day_int     ! record leaf on date
+                dayssincedleafon        = 0
+             end if
+          end if
+      
+          ! But if leaves are off due to time, then we enforce
+          ! a longer cool-down (because this is a perrenially wet system)
+      
+          if(currentSite%dstatus == phen_dstat_timeoff ) then
+             if (dayssincedleafoff > min_daysoff_dforcedflush) then
+                currentSite%dstatus     = phen_dstat_timeon    ! force budburst!
+                currentSite%dleafondate = model_day_int        ! record leaf on date
+                dayssincedleafon        = 0
+             end if
+          end if
+      
+          ! LEAF OFF: DROUGHT DECIDUOUS LIFESPAN - if the leaf gets to
+          ! the end of its useful life. A*, E*
+          ! i.e. Are the leaves rouhgly at the end of their lives?
+      
+          if ( (currentSite%dstatus == phen_dstat_moiston .or. &
+               currentSite%dstatus == phen_dstat_timeon ) .and. &
+               (dayssincedleafon > canopy_leaf_lifespan) )then
+             currentSite%dstatus      = phen_dstat_timeoff    !alter status of site to 'leaves off'
+             currentSite%dleafoffdate = model_day_int         !record leaf on date
+          endif
+      
+          ! LEAF OFF: DROUGHT DECIDUOUS DRYNESS - if the soil gets too dry,
+          ! and the leaves have already been on a while...
+      
+          if ( (currentSite%dstatus == phen_dstat_moiston .or. &
+               currentSite%dstatus == phen_dstat_timeon ) .and. &
+               (model_day_int > numWaterMem) .and. &
+               (mean_10day_liqvol <= ED_val_phen_drought_threshold) .and. &
+               (dayssincedleafon > dleafon_drycheck ) ) then
+             currentSite%dstatus = phen_dstat_moistoff     ! alter status of site to 'leaves off'
+             currentSite%dleafoffdate = model_day_int      ! record leaf on date
+          endif
+          
+       endif ! doufght deciduouos processes 
     
     call phenology_leafonoff(currentSite)
 
@@ -1073,10 +1331,111 @@ contains
 
 
   ! ============================================================================
+  subroutine Hydro_dleaftrim(currentCohort, leaf_drop_fraction_perday)
+    ! this subtoutine trim leaves of cohort due to drought stress, only called when hydo mode is on
+    ! Added by Junyan Ding 08-03, 2025
+    type(ed_cohort_type), pointer :: currentCohort
+  
+    real(r8) :: leaf_drop_fraction_perday     ! proportion of leaf to drop per day , Junyan added
+    real(r8) :: leaf_drop_fraction     
+                                                      ! add this as pft parameter    
+    ! ====== following variables are not needed, keep them here just in case make use in future
+    real(r8) :: leaf_c                 ! leaf carbon [kg]
+    real(r8) :: sapw_c                 ! sapwood carbon [kg]
+    real(r8) :: struct_c               ! structural wood carbon [kg]
+    real(r8) :: store_c                ! storage carbon [kg]
+    real(r8) :: store_c_transfer_frac  ! Fraction of storage carbon used to flush leaves
+    real(r8) :: totalmemory            ! total memory of carbon [kg]
+    integer  :: ipft
+    !real(r8), parameter :: leaf_drop_fraction = 1.0_r8    ! total proportion of leaf to drop.
+    
+
+    
+    real(r8), parameter :: carbon_store_buffer = 0.1_r8
+    real(r8) :: stem_drop_fraction  
+    
+    ipft = currentCohort%pft    
+    leaf_drop_fraction = leaf_drop_fraction_perday    
+    
+    store_c = currentCohort%prt%GetState(store_organ, all_carbon_elements)
+    leaf_c  = currentCohort%prt%GetState(leaf_organ, all_carbon_elements)
+    sapw_c  = currentCohort%prt%GetState(sapw_organ, all_carbon_elements)
+    struct_c  = currentCohort%prt%GetState(struct_organ, all_carbon_elements)
+
+    stem_drop_fraction = EDPftvarcon_inst%phen_stem_drop_fraction(ipft)    
+    
+
+    
+    if(prt_params%woody(ipft) == itrue) then
+
+       
+       call PRTDeciduousTurnover(currentCohort%prt,ipft, &
+                               leaf_organ, leaf_drop_fraction)       ! currentCohort%laimemory = 0.0_r8
+                               
+
+    end if  
+
+  end subroutine Hydro_dleaftrim 
+  
+ !============================================================
+  subroutine Hydro_dleafon(currentCohort)
+   
+   ! this subroutine grwo leaf once water stress is relieved for drought deciduous routine for FATES-Hydro 
+   ! is leaf mass is less than 10% of target leaf mass, then grwo to 10%, other wise do nothing 
+   ! Added by Junyan 08-06,2025
+  type(ed_cohort_type), pointer :: currentCohort
+  
+    real(r8) :: leaf_c                 ! leaf carbon [kg]
+    real(r8) :: sapw_c                 ! sapwood carbon [kg]
+    real(r8) :: struct_c               ! structural wood carbon [kg]
+    real(r8) :: store_c                ! storage carbon [kg]
+    real(r8) :: store_c_transfer_frac  ! Fraction of storage carbon used to flush leaves
+    real(r8) :: totalmemory            ! total memory of carbon [kg]
+    real(r8) :: target_leaf_c         ! target leaf carbon [kgC]
+    real(r8) :: stem_drop_fraction
+    
+    integer  :: ipft     
+
+    real(r8), parameter :: carbon_store_buffer = 0.1_r8
+
+    ipft = currentCohort%pft
+    store_c = currentCohort%prt%GetState(store_organ, all_carbon_elements)
+    leaf_c  = currentCohort%prt%GetState(leaf_organ, all_carbon_elements)
+    sapw_c  = currentCohort%prt%GetState(sapw_organ, all_carbon_elements)
+    struct_c  = currentCohort%prt%GetState(struct_organ, all_carbon_elements)
+
+    stem_drop_fraction = EDPftvarcon_inst%phen_stem_drop_fraction(ipft)
+
+    ! get the target leaf crabon
+    call bleaf(currentCohort%dbh,ipft,currentCohort%canopy_trim,target_leaf_c)
+    
+    ! grow leaf to 10% of target_leaf if current leaf carbon is less than that, 
+    ! otherwise do nothing and use regular leaf grow routine
+    if (leaf_c <= 0.1* target_leaf_c) then
+
+       if(store_c>nearzero) then
+         ! flush either the amount required from the laimemory, or -most- of the storage pool
+         ! RF: added a criterion to stop the entire store pool emptying and triggering termination mortality
+         ! n.b. this might not be necessary if we adopted a more gradual approach to leaf flushing...
+         ! determine the proportion of store to be used to grow leaf
+         store_c_transfer_frac =  min((EDPftvarcon_inst%phenflush_fraction(ipft)* &
+              target_leaf_c)/store_c,(1.0_r8-carbon_store_buffer))
+ 
+       else
+          store_c_transfer_frac = 0.0_r8
+       end if 
+ 
+       call PRTPhenologyFlush(currentCohort%prt, ipft, leaf_organ, store_c_transfer_frac)
+       
+    end if
+
+   end subroutine Hydro_dleafon
+
+  !==================================================================================
   subroutine phenology_leafonoff(currentSite)
     !
     ! !DESCRIPTION:
-    ! Controls the leaf on and off economics
+    ! Controls the leaf on and off economics except FATES-Hydro drought deciduous
     !
     ! !USES:
     !
@@ -1101,6 +1460,7 @@ contains
     
     real(r8), parameter :: carbon_store_buffer = 0.1_r8
     real(r8) :: stem_drop_fraction
+
     !------------------------------------------------------------------------
 
     currentPatch => CurrentSite%oldest_patch
@@ -2680,5 +3040,53 @@ contains
     enddo
 
   end subroutine CWDOut
+
+  ! Junyan added the following subroutine and function to compute the fraction of foliar that have LWP below a threshold based on lwp of the cohort
+  subroutine CDF_lwp_Gaussian(mean_LWP, sigma_LWP, LWP_cr, frac_below)
+    ! this subroutine calculates proportion of lwp below a threshold from Gaussian distribution
+    implicit none
+
+    ! Inputs
+    real(r8), intent(in)  :: mean_LWP   ! Mean leaf water potential (MPa)
+    real(r8), intent(in)  :: sigma_LWP  ! Std dev of LWP (MPa)
+    real(r8), intent(in)  :: LWP_cr     ! Critical threshold (MPa)
+
+    ! Output
+    real(r8), intent(out) :: frac_below ! Fraction of leaves below threshold
+
+    ! Local variables
+    real(r8) :: z, erf_approx
+
+    ! Standardize threshold
+    z = (LWP_cr - mean_LWP) / sigma_LWP
+
+    ! Compute Gaussian CDF using Abramowitz & Stegun approximation
+    frac_below = 0.5d0 * (1.0d0 + erf_approximation(z / sqrt(2.0d0)))
+
+  end subroutine CDF_lwp_Gaussian
+  
+  !===================================
+  function erf_approximation(x) result(erf_val)
+    implicit none
+    real(r8), intent(in) :: x
+    real(r8) :: erf_val
+    real(r8) :: t, tau, abs_x
+
+    ! Coefficients for approximation
+    real(r8), parameter :: a1 = 0.254829592d0
+    real(r8), parameter :: a2 = -0.284496736d0
+    real(r8), parameter :: a3 = 1.421413741d0
+    real(r8), parameter :: a4 = -1.453152027d0
+    real(r8), parameter :: a5 = 1.061405429d0
+    real(r8), parameter :: p  = 0.3275911d0
+
+    abs_x = abs(x)
+    t = 1.0d0 / (1.0d0 + p * abs_x)
+    tau = (((((a5 * t + a4) * t + a3) * t + a2) * t + a1) * t)
+    erf_val = 1.0d0 - tau * exp(-abs_x**2)
+
+    ! Handle sign
+    if (x < 0.0d0) erf_val = -erf_val
+  end function erf_approximation
 
 end module EDPhysiologyMod

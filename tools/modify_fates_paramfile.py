@@ -117,7 +117,11 @@ def main():
                 for i in range(var.shape[0]):
                     var[i] = outputval[i]
             elif(ndim_file==0):
-                var.assignValue(outputval[0])
+                # This bypasses the scipy [:] bug and the .data memory corruption
+                if isinstance(outputval, (np.ndarray, list)):
+                    var.assignValue(outputval[0])
+                else:
+                    var.assignValue(outputval)
 
             else:
                 print("Unhandled dimension size in modify_fates_paramfile.py")
@@ -297,7 +301,12 @@ def main():
             elif ndim_file < 1:
                 if not args.silent:
                     print('replacing prior value of scalar variable '+args.varname+', which was '+str(var.data)+', with new value of '+str(outputval))
-                var.assignValue(outputval)
+                # scipy's assignValue() does self.data[:]=value, which raises IndexError on
+                # a 0-d (scalar) array in newer scipy; fall back to ellipsis assignment.
+                try:
+                    var.assignValue(outputval)
+                except (IndexError, TypeError):
+                    var.data[...] = outputval
             else:
                 raise ValueError('Nothing happened somehow.')
 

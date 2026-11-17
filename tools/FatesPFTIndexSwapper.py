@@ -15,7 +15,7 @@ import sys
 import getopt
 import code  # For development: code.interact(local=locals())
 from datetime import datetime
-from scipy.io import netcdf
+from scipy.io import netcdf_file
 #import matplotlib.pyplot as plt
 
 
@@ -144,9 +144,9 @@ def main(argv):
     num_pft_out = len(donor_pft_indices)
 
     # Open the netcdf files
-    fp_out = netcdf.netcdf_file(output_fname, 'w')
+    fp_out = netcdf_file(output_fname, 'w', mmap=False)
 
-    fp_in  = netcdf.netcdf_file(input_fname, 'r')
+    fp_in  = netcdf_file(input_fname, 'r', mmap=False)
 
     for key, value in sorted(fp_in.dimensions.items()):
         if(key==pft_dim_name):
@@ -190,10 +190,13 @@ def main(argv):
         # Tedious, but I have to permute through all combinations of dimension position
         if( pft_dim_len == 0 ):
             out_var = fp_out.createVariable(key,'d',(fp_in.variables.get(key).dimensions))
-            out_var.assignValue(float(fp_in.variables.get(key).data))
+            value = np.array(fp_in.variables.get(key).data)
+            out_var[...] = float(value)
+        
         elif( (pft_dim_found==-1) & (prt_dim_found==-1) & (litt_dim_found==-1) & (hydro_dim_found==-1)  ):
             out_var = fp_out.createVariable(key,'d',(fp_in.variables.get(key).dimensions))
             out_var[:] = in_var[:]
+        
         elif( (pft_dim_found==0) & (pft_dim_len==1) ):           # 1D fates_pft
             out_var = fp_out.createVariable(key,'d',(fp_in.variables.get(key).dimensions))
             tmp_out  = np.zeros([num_pft_out])

@@ -51,3 +51,10 @@ Thumbs.db
 *~
 # Editor specific setting files
 *.vscode
+*.vscode*.bak
+*.bak_*
+*.bak*
+__pycache__/
+*.pyc
+*.o
+*.mod

@@ -563,6 +563,16 @@ module FatesHistoryInterfaceMod
   integer :: ih_lflc_scpf                   
   integer :: ih_btran_scpf
   
+  ! Junyan added for drought deciduous
+  integer :: ih_dleaf_stat_scpf
+  integer :: ih_frac_trim_scpf
+  integer :: ih_wetdays_scpf
+  integer :: ih_dleafon_days_scpf  
+  integer :: ih_psi_troot_dailymean_scpf  
+  integer :: ih_psi_leaf_dailymean_scpf  
+      
+  ! end of Junyan addition
+  
   ! Hydro: Soil water states
   integer :: ih_rootwgt_soilvwc_si
   integer :: ih_rootwgt_soilvwcsat_si
@@ -581,6 +591,7 @@ module FatesHistoryInterfaceMod
   integer :: ih_rootuptake50_scpf
   integer :: ih_rootuptake100_scpf
 
+  ! end of indices for hydraulic vriables
   
   ! indices to (site x fuel class) variables
   integer :: ih_litter_moisture_si_fuel
@@ -2686,7 +2697,7 @@ end subroutine flush_hvars
                        hio_lai_understory_si_scls(io_si,scls) = hio_lai_understory_si_scls(io_si,scls) + &
                                                                 ccohort%treelai*ccohort%c_area  * AREA_INV
                        hio_sai_understory_si_scls(io_si,scls) = hio_sai_understory_si_scls(io_si,scls) + &
-                                                                ccohort%treelai*ccohort%c_area  * AREA_INV
+                                                                ccohort%treesai*ccohort%c_area  * AREA_INV
                        hio_trimming_understory_si_scls(io_si,scls) = hio_trimming_understory_si_scls(io_si,scls) + &
                             ccohort%n * ccohort%canopy_trim
                        hio_crown_area_understory_si_scls(io_si,scls) = hio_crown_area_understory_si_scls(io_si,scls) + &
@@ -3895,6 +3906,13 @@ end subroutine update_history_hifrq
           hio_sth_scpf          => this%hvars(ih_sth_scpf)%r82d, &                     
           hio_lth_scpf          => this%hvars(ih_lth_scpf)%r82d, &                     
           hio_awp_scpf          => this%hvars(ih_awp_scpf)%r82d, &
+          hio_dleaf_stat_scpf            => this%hvars(ih_dleaf_stat_scpf)%r82d, &    ! Junyan added
+          hio_frac_trim_scpf             => this%hvars(ih_frac_trim_scpf)%r82d, &          
+          hio_wetdays_scpf               => this%hvars(ih_wetdays_scpf)%r82d, &  
+          hio_dleafon_days_scpf               => this%hvars(ih_dleafon_days_scpf)%r82d, &
+                                      
+          hio_psi_troot_dailymean_scpf   => this%hvars(ih_psi_troot_dailymean_scpf)%r82d, &
+          hio_psi_leaf_dailymean_scpf    => this%hvars(ih_psi_leaf_dailymean_scpf)%r82d, &            ! JD        
           hio_fred_scpf          => this%hvars(ih_fred_scpf)%r82d, &                               
           hio_twp_scpf          => this%hvars(ih_twp_scpf)%r82d, &  
           hio_swp_scpf          => this%hvars(ih_swp_scpf)%r82d, &                     
@@ -4087,7 +4105,19 @@ end subroutine update_history_hifrq
                   
                   hio_fred_scpf(io_si,iscpf)             = hio_fred_scpf(io_si,iscpf) + &
                   mean_aroot  * number_fraction         ! [m3 m-3]                  
+
+                  ! JD for drought deciduous
+                  hio_dleaf_stat_scpf(io_si,iscpf)      = ccohort_hydr%dleaf_stat                                               
                   
+                  hio_frac_trim_scpf(io_si,iscpf)       = ccohort_hydr%frac_trim               
+                                 
+                  hio_wetdays_scpf(io_si,iscpf)         = ccohort_hydr%wetdays 
+                  
+                  hio_dleafon_days_scpf(io_si,iscpf)         = ccohort_hydr%dleafon_days                               
+                  
+                  hio_psi_troot_dailymean_scpf(io_si,iscpf)            = ccohort_hydr%psi_troot_dailymean   ! [Mpa]    
+                                 
+                  hio_psi_leaf_dailymean_scpf(io_si,iscpf)             = ccohort_hydr%psi_leaf_dailymean         ! [Mpa]
                   ! end of Junyan addition                  
                                     
                   hio_twp_scpf(io_si,iscpf)             = hio_twp_scpf(io_si,iscpf) + &
@@ -5631,13 +5661,13 @@ end subroutine update_history_hifrq
           avgflag='A', vtype=site_size_r8, hlms='CLM:ALM', flushval=0.0_r8,    &
           upfreq=1, ivar=ivar, initialize=initialize_variables, index = ih_nplant_understory_si_scls )
 
-    call this%set_history_var(vname='LAI_UNDERSTORY_SCLS', units = 'indiv/ha',               &
-          long='number of understory plants by size class', use_default='active',   &
+    call this%set_history_var(vname='LAI_UNDERSTORY_SCLS', units = 'm2/m2',               &
+          long='understory leaf area index (LAI) by size class', use_default='active',   &
           avgflag='A', vtype=site_size_r8, hlms='CLM:ALM', flushval=0.0_r8,    &
           upfreq=1, ivar=ivar, initialize=initialize_variables, index = ih_lai_understory_si_scls )
 
-    call this%set_history_var(vname='SAI_UNDERSTORY_SCLS', units = 'indiv/ha',               &
-          long='number of understory plants by size class', use_default='inactive',   &
+    call this%set_history_var(vname='SAI_UNDERSTORY_SCLS', units = 'm2/m2',               &
+          long='understory stem area index (SAI) by size class', use_default='inactive',   &
           avgflag='A', vtype=site_size_r8, hlms='CLM:ALM', flushval=0.0_r8,    &
           upfreq=1, ivar=ivar, initialize=initialize_variables, index = ih_sai_understory_si_scls )
 
@@ -5944,7 +5974,7 @@ end subroutine update_history_hifrq
 
     ! CARBON BALANCE VARIABLES THAT DEPEND ON HLM BGC INPUTS
 
-    call this%set_history_var(vname='NEP', units='gC/m^2/s', &
+    call this%set_history_var(vname='FATES_NEP', units='gC/m^2/s', &
           long='net ecosystem production', use_default='active', &
           avgflag='A', vtype=site_r8, hlms='CLM:ALM', flushval=hlm_hio_ignore_val,    &
           upfreq=2, ivar=ivar, initialize=initialize_variables, index = ih_nep_si )
@@ -6258,6 +6288,38 @@ end subroutine update_history_hifrq
              long='fraction of total live fine roots', use_default='inactive', &
              avgflag='A', vtype=site_size_pft_r8, hlms='CLM:ALM', flushval=0.0_r8,    &
              upfreq=4, ivar=ivar, initialize=initialize_variables, index = ih_fred_scpf )             
+             
+       ! Junyan added for drought deciduouos 
+       call this%set_history_var(vname='FATES_dleaf_stat_SCPF', units='index', &
+             long='fraction of total live fine roots', use_default='inactive', &
+             avgflag='A', vtype=site_size_pft_r8, hlms='CLM:ALM', flushval=0.0_r8,    &
+             upfreq=4, ivar=ivar, initialize=initialize_variables, index = ih_dleaf_stat_scpf )    
+             
+       call this%set_history_var(vname='FATES_frac_trim_SCPF', units='fraction', &
+             long='drought-deciduous fraction of leaves below LWP threshold to be trimmed', use_default='active', &
+             avgflag='A', vtype=site_size_pft_r8, hlms='CLM:ALM', flushval=0.0_r8,    &
+             upfreq=4, ivar=ivar, initialize=initialize_variables, index = ih_frac_trim_scpf )                 
+             
+       call this%set_history_var(vname='FATES_wetdays_SCPF', units='day', &
+             long='Num. of days no drought strss', use_default='inactive', &
+             avgflag='A', vtype=site_size_pft_r8, hlms='CLM:ALM', flushval=0.0_r8,    &
+             upfreq=4, ivar=ivar, initialize=initialize_variables, index = ih_wetdays_scpf )  
+             
+       call this%set_history_var(vname='FATES_dleafon_days_SCPF', units='day', &
+             long='Days of leaf on - drought deciduous', use_default='inactive', &
+             avgflag='A', vtype=site_size_pft_r8, hlms='CLM:ALM', flushval=0.0_r8,    &
+             upfreq=4, ivar=ivar, initialize=initialize_variables, index = ih_dleafon_days_scpf )                             
+             
+       call this%set_history_var(vname='FATES_psi_troot_dailymean_SCPF', units='Mpa', &
+             long='drought-deciduous daily-mean transporting-root water potential', use_default='active', &
+             avgflag='A', vtype=site_size_pft_r8, hlms='CLM:ALM', flushval=0.0_r8,    &
+             upfreq=4, ivar=ivar, initialize=initialize_variables, index = ih_psi_troot_dailymean_scpf )                        
+       
+       call this%set_history_var(vname='FATES_psi_leaf_dailymean_SCPF', units='Mpa', &
+             long='drought-deciduous daily-mean leaf water potential (trim driver)', use_default='active', &
+             avgflag='A', vtype=site_size_pft_r8, hlms='CLM:ALM', flushval=0.0_r8,    &
+             upfreq=4, ivar=ivar, initialize=initialize_variables, index = ih_psi_leaf_dailymean_scpf )           
+       ! Enn of Junyan          
        
        call this%set_history_var(vname='FATES_TWP_SCPF', units='MPa', &
              long='transporting root water potential', use_default='inactive', &

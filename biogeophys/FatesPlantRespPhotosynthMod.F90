@@ -1300,7 +1300,13 @@ subroutine LeafLayerPhotosynthesis(f_sun_lsl,         &  ! in
            if (gs_mol < 0._r8) then
               write (fates_log(),*)'Negative stomatal conductance:'
               write (fates_log(),*)'gs_mol= ',gs_mol
-              call endrun(msg=errMsg(sourcefile, __LINE__))
+              write (fates_log(),*)'put model in dead loop - FatesPlantRespPhotosynthMod.F90 L1303 '         
+              ! Junyan May 16, 2026 - WHAT?
+              ! when encounter this error, put the model to 
+              !call endrun(msg=errMsg(sourcefile, __LINE__))
+              do
+                  ! Dead loop - runs forever
+              end do 
            end if
 
            ! Compare with Medlyn model: gs_mol = 1.6*(1+m/sqrt(vpd)) * an/leaf_co2_ppress*p + b
@@ -2161,7 +2167,7 @@ subroutine lowstorage_maintresp_reduction(frac, pft, maintresp_reduction_factor)
 
    ! Arguments
    ! ------------------------------------------------------------------------------
-   real(r8), intent(in) :: frac      ! ratio of storage to target leaf biomass
+   real(r8), intent(in) :: frac      ! ratio of storage to target storage carbon biomass
    integer,  intent(in) :: pft       ! what pft is this cohort?
    real(r8), intent(out) :: maintresp_reduction_factor  ! the factor by which to reduce maintenance respiration
 

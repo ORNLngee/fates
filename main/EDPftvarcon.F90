@@ -204,7 +204,7 @@ module EDPftvarcon
      real(r8), allocatable :: hydr_avuln_gs(:)      ! shape parameter for stomatal control of water vapor exiting leaf
      real(r8), allocatable :: hydr_p50_gs(:)        ! water potential at 50% loss of stomatal conductance
      real(r8), allocatable :: hydr_k_lwp(:)         ! inner leaf humidity scaling coefficient
-     ! Junyan added
+     ! Junyan added for salinity 
      real(r8), allocatable :: hydr_k_salex(:)       ! root salt exclusion, 0 - complete exclusion, 1 - no exclusion
      real(r8), allocatable :: hydr_frt_loss_coe(:)  ! coefficient of root loss function due to soil saturation
      real(r8), allocatable :: hydr_frt_loss_exp(:)  ! exponent of root loss function due to soil saturation
@@ -222,6 +222,14 @@ module EDPftvarcon
      real(r8), allocatable :: hydr_vcmax_loss_sal_m(:)     ! vcmax salinity ruduction function parameter m    
      real(r8), allocatable :: hydr_vcmax_loss_sal_n(:)     ! vcmax salinity ruduction function parameter n     
      
+     ! Junyan added for drought deciduouos
+     
+     real(r8), allocatable :: hydr_sigma_LWP(:)     ! Parameter, Std dev of LWP (MPa)
+     real(r8), allocatable :: hydr_LWP_cr(:)        ! Parameter, Critical threshold (MPa)
+     real(r8), allocatable :: hydr_psi_cr(:)        ! parameter for leaf growing, (Mpa)
+                               ! water status value above which plant do not experience water streee
+    real(r8), allocatable   ::  hydr_wetdays_thr(:)   ! Parameter, number of continues wet days (no drought stress days) when reached will trig leaf growth in droguth leaf trim
+    real(r8), allocatable   ::  hydr_stress_trim(:)   ! Parametr, whenther the pft is stress trim or not      
       
      ! PFT x Organ Dimension  (organs are: 1=leaf, 2=stem, 3=transporting root, 4=absorbing root)
      ! ----------------------------------------------------------------------------------
@@ -503,6 +511,27 @@ contains
           dimension_names=dim_names, lower_bounds=dim_lower_bound)
 
     name = 'fates_hydr_k_lwp'
+    call fates_params%RegisterParameter(name=name, dimension_shape=dimension_shape_1d, &
+         dimension_names=dim_names, lower_bounds=dim_lower_bound)
+
+    ! Junyan added for drought deciduous        
+    name = 'fates_hydr_sigma_LWP'
+    call fates_params%RegisterParameter(name=name, dimension_shape=dimension_shape_1d, &
+         dimension_names=dim_names, lower_bounds=dim_lower_bound)
+         
+    name = 'fates_hydr_LWP_cr'
+    call fates_params%RegisterParameter(name=name, dimension_shape=dimension_shape_1d, &
+         dimension_names=dim_names, lower_bounds=dim_lower_bound)
+         
+    name = 'fates_hydr_psi_cr'
+    call fates_params%RegisterParameter(name=name, dimension_shape=dimension_shape_1d, &
+         dimension_names=dim_names, lower_bounds=dim_lower_bound)
+         
+    name = 'fates_hydr_wetdays_thr'
+    call fates_params%RegisterParameter(name=name, dimension_shape=dimension_shape_1d, &
+         dimension_names=dim_names, lower_bounds=dim_lower_bound)                                       
+
+    name = 'fates_hydr_stress_trim'
     call fates_params%RegisterParameter(name=name, dimension_shape=dimension_shape_1d, &
          dimension_names=dim_names, lower_bounds=dim_lower_bound)
 
@@ -922,6 +951,27 @@ contains
     name = 'fates_hydr_k_lwp'
     call fates_params%RetreiveParameterAllocate(name=name, &
          data=this%hydr_k_lwp)
+         
+   ! Junyan drougth leaf trimming
+    name = 'fates_hydr_sigma_LWP'
+    call fates_params%RetreiveParameterAllocate(name=name, &
+         data=this%hydr_sigma_LWP)    
+   
+    name = 'fates_hydr_LWP_cr'
+    call fates_params%RetreiveParameterAllocate(name=name, &
+         data=this%hydr_LWP_cr)
+         
+    name = 'fates_hydr_psi_cr'
+    call fates_params%RetreiveParameterAllocate(name=name, &
+         data=this%hydr_psi_cr)         
+         
+    name = 'fates_hydr_wetdays_thr'
+    call fates_params%RetreiveParameterAllocate(name=name, &
+         data=this%hydr_wetdays_thr)
+         
+    name = 'fates_hydr_stress_trim'
+    call fates_params%RetreiveParameterAllocate(name=name, &
+         data=this%hydr_stress_trim)           
          
    ! Junyan
     name = 'fates_hydr_k_salex'
@@ -1655,6 +1705,12 @@ contains
         write(fates_log(),fmt0) 'hydr_vcmax_loss_sal_m = ',EDPftvarcon_inst%hydr_vcmax_loss_sal_m 
         write(fates_log(),fmt0) 'hydr_vcmax_loss_sal_n = ',EDPftvarcon_inst%hydr_vcmax_loss_sal_n        
                         
+        write(fates_log(),fmt0) 'hydr_sigma_LWP = ',EDPftvarcon_inst%hydr_sigma_LWP 
+        write(fates_log(),fmt0) 'hydr_LWP_cr = ',EDPftvarcon_inst%hydr_LWP_cr 
+        write(fates_log(),fmt0) 'hydr_psi_cr = ',EDPftvarcon_inst%hydr_psi_cr        
+        write(fates_log(),fmt0) 'hydr_wetdays_thr = ',EDPftvarcon_inst%hydr_wetdays_thr 
+        write(fates_log(),fmt0) 'hydr_stress_trim = ',EDPftvarcon_inst%hydr_stress_trim         
+                                
         write(fates_log(),fmt0) 'hydr_avuln_node = ',EDPftvarcon_inst%hydr_avuln_node
         write(fates_log(),fmt0) 'hydr_p50_node = ',EDPftvarcon_inst%hydr_p50_node
         write(fates_log(),fmt0) 'hydr_thetas_node = ',EDPftvarcon_inst%hydr_thetas_node

@@ -24,6 +24,7 @@ module FatesInterfaceMod
    use FatesConstantsMod         , only : r8 => fates_r8
    use FatesConstantsMod         , only : itrue,ifalse
    use FatesConstantsMod         , only : nearzero
+   use FatesConstantsMod         , only : t_water_freeze_k_1atm
    use FatesGlobals              , only : fates_global_verbose
    use FatesGlobals              , only : fates_log
    use FatesGlobals              , only : endrun => fates_endrun
@@ -40,7 +41,7 @@ module FatesInterfaceMod
    use EDParamsMod               , only : ED_val_history_ageclass_bin_edges
    use EDParamsMod               , only : ED_val_history_height_bin_edges
    use EDParamsMod               , only : ED_val_history_coageclass_bin_edges
-   use CLMFatesParamInterfaceMod , only : FatesReadParameters
+   use ELMFatesParamInterfaceMod , only : FatesReadParameters
    use EDTypesMod                , only : p_uptake_mode
    use EDTypesMod                , only : n_uptake_mode
    use EDTypesMod                , only : ed_site_type
@@ -234,7 +235,12 @@ contains
     
     ! Input boundaries
     
-    fates%bc_in(s)%t_veg24_pa(:)  = 0.0_r8
+    ! Initialize to 15 C (not 0 K): patches spawned mid-run can be read by
+    ! photosynthesis/respiration/mortality before the HLM fills this slot with
+    ! the real 24-hr veg temperature. A 0 K init gives -273 C on those patches
+    ! (killed GPP/AR at canopy closure and drove spurious freezing mortality).
+    fates%bc_in(s)%t_veg24_pa(:)  = t_water_freeze_k_1atm + 15.0_r8
+
     fates%bc_in(s)%precip24_pa(:) = 0.0_r8
     fates%bc_in(s)%relhumid24_pa(:) = 0.0_r8
     fates%bc_in(s)%wind24_pa(:)     = 0.0_r8

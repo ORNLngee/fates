@@ -25,6 +25,12 @@ module PRTAllometricCarbonMod
   use PRTGenericMod , only  : un_initialized
   use PRTGenericMod , only  : prt_carbon_allom_hyp
 
+  ! Junya added
+  use FatesInterfaceTypesMod, only    : hlm_use_planthydro
+  use FatesHydraulicsMemMod,  only : don
+  use FatesHydraulicsMemMod,  only : doff    
+  use FatesHydraulicsMemMod,  only : dtrimming   
+   
   use FatesAllometryMod   , only : bleaf
   use FatesAllometryMod   , only : bsap_allom
   use FatesAllometryMod   , only : bfineroot
@@ -239,7 +245,7 @@ contains
   ! =====================================================================================
   
 
-  subroutine DailyPRTAllometricCarbon(this,dayscleafoff,daysdleafoff)
+  subroutine DailyPRTAllometricCarbon(this,dayscleafoff,daysdleafoff, dleaf_stat)
 
     ! -----------------------------------------------------------------------------------
     !
@@ -301,6 +307,9 @@ contains
 
     integer,intent(in)  :: dayscleafoff            ! number of days of cold leaf off of current site
     integer,intent(in)  :: daysdleafoff            ! number of days of cold leaf off of current site
+    
+    ! Junyan added
+    integer,intent(in)  :: dleaf_stat              ! Hydro drought deciduouos leaf onoff index,    
 
     real(r8) :: target_leaf_c         ! target leaf carbon [kgC]
     real(r8) :: target_fnrt_c         ! target fine-root carbon [kgC]
@@ -459,11 +468,15 @@ contains
     
     ! Target leaf biomass according to allometry and trimming
 
-    if(leaf_status==2) then
+    if(leaf_status==2 .and. dleaf_stat== don) then  !Junyan modified 08-07, 2025 (.or.->.and.: for hydro drought-decid leaf_status is always 2, so this reduces to dleaf_stat==don; for evergreen/cold-decid dleaf_stat is always don, so it reduces to leaf_status==2 -> standard behavior preserved)
         call bleaf(dbh,ipft,canopy_trim,target_leaf_c)
     else
-        target_leaf_c = 0._r8
-        
+      if (dleaf_stat== dtrimming) then  ! during leaf trimming stage, target_leaf_c is the actual leaf_c, Junyan added 08-08,2025
+         target_leaf_c = sum(leaf_c0(1:nleafage))
+      else  ! if dleaf_status is leaf off
+         ! target_leaf_c = 0.05_r8 * target_leaf_c
+         target_leaf_c = sum(leaf_c0(1:nleafage))
+      end if  
         ! Junyan changed below to make leaf off slower when leaf is in off status leaf_status==1         
         !canopy_trim_adj = canopy_trim * max(0._r8 , (1-leaf_drop_fraction_perday * dayscleafoff))
         !call bleaf(dbh,ipft,canopy_trim_adj,target_leaf_c)
@@ -498,8 +511,7 @@ contains
     if( prt_params%evergreen(ipft) ==1 ) then
        leaf_c_demand   = max(0.0_r8, &
              prt_params%leaf_stor_priority(ipft)*sum(this%variables(leaf_c_id)%turnover(:)))
-    else
- 
+    else   ! deciduous
        leaf_c_demand   = 0.0_r8     ! original code
 
        ! Junyan changed below to set leaf c demand for decedious as well
@@ -568,6 +580,12 @@ contains
     ! -----------------------------------------------------------------------------------
     
     leaf_c_demand   = max(0.0_r8,(target_leaf_c - sum(leaf_c(1:nleafage))))
+    ! 
+    !    Junyan modified for Hydro drought deciduous, leaf trimming status 08-07,2025
+    !         when leaf_staus is dtrimming, then do not push leaf carbon pools towards allometry  
+    !     note because target_leaf_c is sent to to be sum(leaf_c(1:nleafage)) during leaf trimming stage for drought deciduous, so the original code works      
+    ! -----------------------------------------------------------------------------------
+
     fnrt_c_demand   = max(0.0_r8,(target_fnrt_c - fnrt_c))
 
     total_c_demand = leaf_c_demand + fnrt_c_demand
@@ -595,6 +613,11 @@ contains
     if( carbon_balance > nearzero ) then
 
        leaf_below_target  = max(target_leaf_c - sum(leaf_c(1:nleafage)),0.0_r8)
+    ! 
+    !    Junyan modified for Hydro drought deciduous, leaf trimming status 08-07,2025
+    !         when leaf_staus is dtrimming, then do not push leaf carbon pools towards allometry
+    !
+    ! -----------------------------------------------------------------------------------
        fnrt_below_target  = max(target_fnrt_c - fnrt_c,0.0_r8)
        sapw_below_target  = max(target_sapw_c - sapw_c,0.0_r8)
        store_below_target = max(target_store_c - store_c,0.0_r8)
@@ -722,7 +745,7 @@ contains
        c_pool(dbh_id)      = dbh
 
        ! Only grow leaves if we are in a "leaf-on" status
-       if(leaf_status==2) then
+       if(leaf_status==2 .and. dleaf_stat==don) then   !Junyan modified to incororate hydro drought deciduouos (.or.->.and.: gate grow_leaf on dleaf_stat for hydro drought-decid; no-op for evergreen/cold-decid since their dleaf_stat stays don)
            c_mask(leaf_c_id) = grow_leaf
        else
            c_mask(leaf_c_id) = .false.

@@ -100,7 +100,7 @@ module FatesPlantHydraulicsMod
   use PRTGenericMod,          only : num_elements
   use PRTGenericMod,          only : element_list
 
-  use clm_time_manager  , only : get_days_per_year, &
+  use elm_time_manager  , only : get_days_per_year, &
                                  get_curr_date,     &
                                  get_ref_date,      &
                                  timemgr_datediff,  &
@@ -657,7 +657,18 @@ contains
         cohort_hydr%psi_osm_ag(:) = 0         
     end if      
 
-
+    ! initialize cohort-level drought leaf trim, Junyan added 08-09, 2025
+    cohort_hydr%wetdays = 0
+    cohort_hydr%dleaf_stat = 1   ! leaf on
+    cohort_hydr%dleafon_days = 0
+    cohort_hydr%dleafoff_days = 0    
+    cohort_hydr%frac_trim = 0
+    cohort_hydr%psi_troot_dailyacc = 0
+    cohort_hydr%psi_troot_dailymean = 0           
+    cohort_hydr%psi_leaf_dailyacc = 0
+    cohort_hydr%psi_leaf_dailymean = 0
+    cohort_hydr%psi_acc_nsteps = 0   ! Junyan/fix: step counter for daily-mean LWP
+    
     !initialize cohort-level btran   
     cohort_hydr%btran = wkf_plant(stomata_p_media,ft)%p%ftc_from_psi(cohort_hydr%psi_ag(1))
     
@@ -1291,9 +1302,10 @@ subroutine FuseCohortHydraulics(currentSite,currentCohort, nextCohort, bc_in, ne
   type(ed_site_hydr_type), pointer :: site_hydr
   type(ed_cohort_hydr_type), pointer :: ccohort_hydr  ! current cohort hydraulics derived type
   type(ed_cohort_hydr_type), pointer :: ncohort_hydr  ! donor (next) cohort hydraulics d type
-    real(r8) :: vol_c1,vol_c2  ! Total water volume in the each cohort
+  real(r8) :: vol_c1,vol_c2  ! Total water volume in the each cohort
   integer  :: j,k                                     ! indices
   integer  :: ft
+  real(r8) :: lwp, pgs, ags ! Junyan added to calculate Btran  
 
   site_hydr => currentSite%si_hydr
 
@@ -1386,9 +1398,13 @@ subroutine FuseCohortHydraulics(currentSite,currentCohort, nextCohort, bc_in, ne
       ccohort_hydr%ftc_aroot(j) = wkf_plant(aroot_p_media,ft)%p%ftc_from_psi(ccohort_hydr%psi_aroot(j))
    end do
 
-   ! Junyan changed add osmotic potential when calculate btran 
-   ccohort_hydr%btran = wkf_plant(stomata_p_media,ft)%p%ftc_from_psi(ccohort_hydr%psi_ag(1)+ccohort_hydr%psi_osm_ag(1))
-
+   ! Junyan changed add osmotic potential when calculate btran
+   lwp = ccohort_hydr%psi_ag(1)+ccohort_hydr%psi_osm_ag(1)
+   lwp = min(-nearzero, lwp)   ! leaf WP must stay <0 for the power law (positive ψ = turgid, no stress); avoids (neg)**real NaN
+   pgs = EDPftvarcon_inst%hydr_p50_gs(ft)
+   ags = EDPftvarcon_inst%hydr_avuln_gs(ft)
+   ccohort_hydr%btran = 1/(1+(lwp/pgs)**ags)
+   
    ccohort_hydr%qtop     = (currentCohort%n*ccohort_hydr%qtop     + &
          nextCohort%n*ncohort_hydr%qtop)/newn
 
@@ -1836,25 +1852,33 @@ subroutine ConstrainRecruitNumber(csite,ccohort, bc_in)
   real(r8) :: cur_soil_sal, cur_soil_wtd   ! current day soil salinity and water table depth  
   
   
+  !set soil salinity to be 0 and water table depth to be very deep  
+  cur_soil_sal = 0
+  cur_soil_wtd = 10        
+       
   if (useSalinity) then
      cur_soil_sal = csite% SoilSal(hlm_model_day,1)
      cur_soil_wtd = csite% SoilSal(hlm_model_day,2)        
-  end if   
+  
 
-  ! Junyan changed 
-  ! calculate the number of recuitment by diving the total aivailable water by 
-  ! water required by individual
-  ! and constrained by salinity and soil saturation 
-  if ( cur_soil_sal > EDPftvarcon_inst%recth_sal(ccohort%pft) ) then
-       nadj = 0.0_r8  
-  else 
-    if (cur_soil_wtd < (1.0_r8 + EDPftvarcon_inst%recth_wt(ccohort%pft)) ) then
-       nadj = max((cur_soil_wtd - EDPftvarcon_inst%recth_wt(ccohort%pft)) * ccohort%n, 0.0_r8)
-    else
-       nadj = ccohort%n
-    end if   
-  end if
-
+    ! Junyan changed 
+    ! calculate the number of recuitment by diving the total aivailable water by 
+    ! water required by individual
+    ! and constrained by salinity and soil saturation 
+    if ( cur_soil_sal > EDPftvarcon_inst%recth_sal(ccohort%pft) ) then
+         nadj = 0.0_r8  
+    else 
+      if (cur_soil_wtd < (1.0_r8 + EDPftvarcon_inst%recth_wt(ccohort%pft)) ) then
+         nadj = max((cur_soil_wtd - EDPftvarcon_inst%recth_wt(ccohort%pft)) * ccohort%n, 0.0_r8)
+      else
+         nadj = ccohort%n
+      end if   
+    end if
+    
+  else  ! when useSalinity is off, set recruitment constran 
+  
+    nadj = ccohort%n
+  end if 
 
   cpatch => ccohort%patchptr
   csite_hydr => csite%si_hydr
@@ -1906,7 +1930,6 @@ subroutine ConstrainRecruitNumber(csite,ccohort, bc_in)
   
   ! write(fates_log(),*)'JD PlantHydraulic module L1836'
   write(fates_log(),*)'nmin number recruite:  ', nmin
-  !write(fates_log(),*)'End JD PlantHydraulic module L1836'
   
   ! Prevent recruitment when temperatures are freezing or below 0
   ! or during leaf off season for the decideous pft 
@@ -2334,6 +2357,7 @@ subroutine BTranForHLMDiagnosticsFromCohortHydr(nsites,sites,bc_out)
         bc_out(s)%btran_pa(ifp) = 0.0_r8
         ccohort=>cpatch%tallest
         do while(associated(ccohort))
+
            bc_out(s)%btran_pa(ifp) =  bc_out(s)%btran_pa(ifp) + &
                 ccohort%co_hydr%btran * &
                   (cCohort%prt%GetState(fnrt_organ, carbon12_element) + &
@@ -2587,6 +2611,11 @@ subroutine hydraulics_bc ( nsites, sites, bc_in, bc_out, dtime)
   integer  :: nlevrhiz            ! local for number of rhizosphere levels
   integer  :: sc                  ! size class index
   real(r8) :: lat,lon             ! latitude and longitude of site
+  
+  ! Junyan added to calculate Btran/stomata conductance  ,  Oct. 27. 2025
+  real(r8) :: lwp     ! leaf water potential 
+  real(r8) :: pgs     ! p50gs
+  real(r8) :: ags     !  avuln_gs      
 
   ! Below are the variables Junyan added
   real(r8) :: soil_Psi_osm        ! soil osmotic potential from soil salinity    [Mpa]       Junyan
@@ -2647,6 +2676,7 @@ subroutine hydraulics_bc ( nsites, sites, bc_in, bc_out, dtime)
      fr_red_exp = 10/soil_th_mem_size      
                  
      cur_soil_sal = 0        
+     cur_soil_wtd = 20    
      
      if (useSalinity) then
         cur_soil_sal = sites(s)% SoilSal(hlm_model_day,1)
@@ -2782,6 +2812,13 @@ subroutine hydraulics_bc ( nsites, sites, bc_in, bc_out, dtime)
                  fr_red_a = EDPftvarcon_inst%hydr_frt_loss_sata(ft)
                  fr_red_exp = EDPftvarcon_inst%hydr_frt_loss_exp(ft)
                  
+                 ccohort_hydr%salcon_aroot(:) = 0 
+                 ccohort_hydr%salcon_troot = 0
+                 ccohort_hydr%salcon_ag(:) = 0    
+                 ccohort_hydr%psi_osm_aroot(:) = 0 
+                 ccohort_hydr%psi_osm_troot = 0
+                 ccohort_hydr%psi_osm_ag(:) = 0                     
+                          
                  if (useSalinity) then
                     
                     ccohort_hydr%salcon_aroot(:) = cur_soil_sal*EDPftvarcon_inst%hydr_k_salex(ft) 
@@ -3014,8 +3051,13 @@ subroutine hydraulics_bc ( nsites, sites, bc_in, bc_out, dtime)
    
                  call UpdatePlantPsiFTCFromTheta(ccohort,site_hydr)
                  
-                 ! Junyan added,  
-                 ccohort_hydr%btran = wkf_plant(stomata_p_media,ft)%p%ftc_from_psi(ccohort_hydr%psi_ag(1)+ccohort_hydr%psi_osm_ag(1))
+                 ! Junyan added,calculate btran from p50gs and avlgs
+                  ! not lwp is ccohort_hydr%psi_ag(1)
+                  lwp = ccohort_hydr%psi_ag(1)+ccohort_hydr%psi_osm_ag(1)
+                  lwp = min(-nearzero, lwp)   ! leaf WP must stay <0 for the power law (positive ψ = turgid, no stress); avoids (neg)**real NaN
+                  pgs = EDPftvarcon_inst%hydr_p50_gs(ft)
+                  ags = EDPftvarcon_inst%hydr_avuln_gs(ft)
+                  ccohort_hydr%btran = 1/(1+(lwp/pgs)**ags)
    
               endif ! end check tree has leaf
               ccohort => ccohort%shorter
@@ -3710,7 +3752,7 @@ subroutine ImTaylorSolve1D(bc_in,soil_Psi_osm,kfr_red,slat, slon,recruitflag,sit
   ! dz is the j layer thickness 
   ! to be added, 01-25
   
-  tally_q_top_eff = sum((cohort_hydr%l_aroot_layer(:)* kfr_red(:))* bc_in%h2o_liqvol_sl(:))
+  tally_q_top_eff = sum((cohort_hydr%l_aroot_layer(:)* kfr_red(:))* bc_in%h2o_liqvol_sl(site_hydr%i_rhiz_t:site_hydr%i_rhiz_b))
 
   
   ! -----------------------------------------------------------------------------------
@@ -3771,7 +3813,12 @@ subroutine ImTaylorSolve1D(bc_in,soil_Psi_osm,kfr_red,slat, slon,recruitflag,sit
         rootfr_scaler = cohort_hydr%l_aroot_layer(ilayer)/sum_l_aroot
         
         ! Junyan added another formula to calculate the partitioning of root uptake for soil layers
-        frac_q_top_eff = cohort_hydr%l_aroot_layer(ilayer)* kfr_red(ilayer)* bc_in%h2o_liqvol_sl(ilayer)/tally_q_top_eff   
+        if (tally_q_top_eff > nearzero) then
+           frac_q_top_eff = cohort_hydr%l_aroot_layer(ilayer)* kfr_red(ilayer)* &
+              bc_in%h2o_liqvol_sl(ilayer + site_hydr%i_rhiz_t - 1)/tally_q_top_eff
+        else
+           frac_q_top_eff = 0._r8
+        end if   
      else
         rootfr_scaler = 1.0_r8
      end if
@@ -4143,12 +4190,6 @@ subroutine ImTaylorSolve1D(bc_in,soil_Psi_osm,kfr_red,slat, slon,recruitflag,sit
            end do
            
            do i = n_hypool_plant+1,n_hypool_tot
-           
-              write(fates_log(),*) 'L4135'
-              write(fates_log(),*) 'soil layer: ', ilayer
-              write(fates_log(),*) 'i: ', i
-              write(fates_log(),*) 'th_node(i): ', th_node(i)
-              write(fates_log(),*) 'PFT: ', ft
 
               ! Junyan modified below to take into account the negative th_node
               ! change th_node to original value, and change dth_node to 0

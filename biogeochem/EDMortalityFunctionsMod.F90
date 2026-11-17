@@ -194,9 +194,19 @@ if (hlm_use_ed_prescribed_phys .eq. ifalse) then
 
     ifp = cohort_in%patchptr%patchno
     temp_in_C = bc_in%t_veg24_pa(ifp) - tfrz
-    temp_dep_fraction  = max(0.0_r8, min(1.0_r8, 1.0_r8 - (temp_in_C - &
-                         EDPftvarcon_inst%freezetol(cohort_in%pft))/frost_mort_buffer) )
-    frmort    = EDPftvarcon_inst%mort_scalar_coldstress(cohort_in%pft) * temp_dep_fraction
+    ! GUARD (JD 2026-09-24): patches created during patch dynamics (spawn_patches/fuse_patches)
+    ! are not yet populated in the host-filled, patchno-indexed bc_in%t_veg24_pa array, so their
+    ! slot still holds the initialization value 0 K (= -273 C). Without this guard that drives
+    ! freezing mortality to its maximum on freshly-disturbed patches, causing spurious cold-stress
+    ! stand collapse (see SLZ 40-yr dynamic-root runs). Skip freezing mortality when the 24-hr veg
+    ! temperature is unphysical (< 100 K); no real vegetated 24-hr mean is that cold.
+    if ( bc_in%t_veg24_pa(ifp) < 100.0_r8 ) then
+       frmort = 0.0_r8
+    else
+       temp_dep_fraction  = max(0.0_r8, min(1.0_r8, 1.0_r8 - (temp_in_C - &
+                            EDPftvarcon_inst%freezetol(cohort_in%pft))/frost_mort_buffer) )
+       frmort    = EDPftvarcon_inst%mort_scalar_coldstress(cohort_in%pft) * temp_dep_fraction
+    end if
 
 
     !mortality_rates = bmort + hmort + cmort

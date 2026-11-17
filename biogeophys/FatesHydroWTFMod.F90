@@ -490,7 +490,17 @@ contains
 
     if(th>this%th_max)then
 
-        psi = this%psi_linear_sat(th)
+        ! Super-saturation branch.  The linear extrapolation beyond th_max can
+        ! climb to a POSITIVE matric potential, which is unphysical (suction
+        ! cannot be negative) and drives a runaway: a positive root psi against
+        ! wet soil pushes still more water in, psi grows each iteration until it
+        ! overflows to NaN and aborts the run.  Cap psi at 0 so at/above
+        ! saturation the node has zero suction; the soil->root gradient then
+        ! reverses (restoring) and theta relaxes back below saturation.
+        ! dpsidth is deliberately LEFT at dpsidth_max (see dpsidth_from_th_vg):
+        ! the baseline Jacobian was well conditioned, and zeroing the slope here
+        ! is what made the earlier psi-cap attempt singular.
+        psi = min(0._r8, this%psi_linear_sat(th))
 
     elseif(th<this%th_min)then
 

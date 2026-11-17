@@ -15,6 +15,21 @@ module EDAccumulateFluxesMod
   use FatesConstantsMod , only : r8 => fates_r8
 
 
+  ! Junyan added hydro variables 07-30,2025
+  use FatesInterfaceTypesMod, only    : hlm_use_planthydro  
+  use FatesConstantsMod     , only : itrue,ifalse
+
+
+  use FatesHydraulicsMemMod, only: ed_site_hydr_type
+  use FatesHydraulicsMemMod, only: ed_cohort_hydr_type
+  use FatesHydraulicsMemMod, only: n_hypool_plant
+  use FatesHydraulicsMemMod, only: n_hypool_leaf
+  use FatesHydraulicsMemMod, only: n_hypool_tot
+  use FatesHydraulicsMemMod, only: n_hypool_stem
+  use FatesHydraulicsMemMod, only: n_hypool_troot
+  use FatesHydraulicsMemMod, only: n_hypool_aroot
+  use FatesHydraulicsMemMod, only: n_plant_media
+  
   implicit none
   private
   !
@@ -51,6 +66,8 @@ contains
     !
     ! !LOCAL VARIABLES:
     type(ed_cohort_type), pointer  :: ccohort ! current cohort
+    type (ed_cohort_hydr_type) , pointer :: ccohort_hydr    
+    
     type(ed_patch_type) , pointer  :: cpatch ! current patch
     integer :: iv !leaf layer
     integer :: c  ! clm/alm column
@@ -71,6 +88,7 @@ contains
                 ccohort => cpatch%shortest
                 do while(associated(ccohort))
 
+                   ccohort_hydr => ccohort%co_hydr
                    ! Accumulate fluxes from hourly to daily values. 
                    ! _tstep fluxes are KgC/indiv/timestep _acc are KgC/indiv/day
 
@@ -86,6 +104,18 @@ contains
                    ccohort%gpp_acc  = ccohort%gpp_acc  + ccohort%gpp_tstep 
                    ccohort%resp_acc = ccohort%resp_acc + ccohort%resp_tstep
 
+                   ! Junyan added
+                   if (hlm_use_planthydro.eq.itrue) then
+                     ccohort_hydr%psi_troot_dailyacc = ccohort_hydr%psi_troot_dailyacc + ccohort_hydr%psi_troot
+                     ccohort_hydr%psi_leaf_dailyacc = ccohort_hydr%psi_leaf_dailyacc + ccohort_hydr%psi_ag(1)
+                     ccohort_hydr%psi_acc_nsteps = ccohort_hydr%psi_acc_nsteps + 1   ! Junyan/fix: count steps for correct daily mean
+
+                    ! write(fates_log(),*) 'EDAccumulateFluxesMod L115 '
+                    ! write(fates_log(),*) 'ccohort_hydr%psi_troot_dailyacc ',ccohort_hydr%psi_troot_dailyacc
+                    ! write(fates_log(),*) 'Eccohort_hydr%psi_leaf_dailyacc ',ccohort_hydr%psi_leaf_dailyacc
+                                           
+                   endif
+                    
                    ! weighted mean of D13C by gpp
                    if((ccohort%gpp_acc + ccohort%gpp_tstep) .eq. 0.0_r8) then
                       ccohort%c13disc_acc = 0.0_r8

@@ -70,6 +70,8 @@ module EDMainMod
   use FatesConstantsMod        , only : itrue,ifalse
   use FatesConstantsMod        , only : primaryforest, secondaryforest
   use FatesConstantsMod        , only : nearzero
+  
+  use FatesHydraulicsMemMod, only: ed_cohort_hydr_type  
   use FatesPlantHydraulicsMod  , only : do_growthrecruiteffects
   use FatesPlantHydraulicsMod  , only : UpdateSizeDepPlantHydProps
   use FatesPlantHydraulicsMod  , only : UpdateSizeDepPlantHydStates
@@ -316,6 +318,8 @@ contains
     type(site_massbal_type), pointer :: site_cmass
     type(ed_patch_type)  , pointer :: currentPatch
     type(ed_cohort_type) , pointer :: currentCohort
+    type (ed_cohort_hydr_type) , pointer :: ccohort_hydr  ! Junyan added 08 11, 2025    
+    
 
     integer  :: c                     ! Counter for litter size class
     integer  :: ft                    ! Counter for PFT
@@ -365,6 +369,7 @@ contains
        do while(associated(currentCohort))
 
 
+          ccohort_hydr => currentCohort%co_hydr
           ft = currentCohort%pft
 
           ! Calculate the mortality derivatives
@@ -420,6 +425,8 @@ contains
           else
              is_drought = .true.
           end if
+          
+          ! calculate turover loss 
           call PRTMaintTurnover(currentCohort%prt,ft,is_drought)
 
           ! If the current diameter of a plant is somehow less than what is consistent
@@ -440,10 +447,11 @@ contains
           
           if(hlm_parteh_mode .eq. prt_cnp_flex_allom_hyp ) then
              ! nutrients parteh mode
-             call currentCohort%prt%DailyPRT(currentSite%dayssincecleafoff,currentSite%dayssincedleafoff)   
+             call currentCohort%prt%DailyPRT(currentSite%dayssincecleafoff,currentSite%dayssincedleafoff, ccohort_hydr%dleaf_stat)   
           else
              ! Carbon parteh mode
-             call currentCohort%prt%DailyPRT(currentSite%dayssincecleafoff,currentSite%dayssincedleafoff)
+             ! Junyan changed: add currentCohort%dleaf_stat 08-07, 2025
+             call currentCohort%prt%DailyPRT(currentSite%dayssincecleafoff,currentSite%dayssincedleafoff, ccohort_hydr%dleaf_stat)
           end if
 
           ! Update the mass balance tracking for the daily nutrient uptake flux

@@ -320,11 +320,12 @@ contains
   ! =====================================================================================
 
 
-  subroutine DailyPRTAllometricCNP(this,dayscleafoff,daysdleafoff)
+  subroutine DailyPRTAllometricCNP(this,dayscleafoff,daysdleafoff, dleaf_stat)
 
     class(cnp_allom_prt_vartypes) :: this
     integer,intent(in) :: dayscleafoff             ! the number of days since cold leaf off, Junyan added    
     integer,intent(in) :: daysdleafoff             ! the number of days since drought leaf off, Junyan added    
+    integer,intent(in)  :: dleaf_stat    
     
     ! Pointers to in-out bcs
     real(r8),pointer :: dbh          ! Diameter at breast height [cm]

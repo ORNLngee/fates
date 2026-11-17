@@ -7,7 +7,7 @@ module FatesHydraulicsMemMod
    use FatesHydroWTFMod,  only : wrf_arr_type
    use FatesHydroWTFMod,  only : wkf_arr_type
 
-   use clm_time_manager , only : get_days_per_year, &
+   use elm_time_manager , only : get_days_per_year, &
                                  get_curr_date,     &
                                  get_ref_date,      &
                                  timemgr_datediff,  &
@@ -81,6 +81,11 @@ module FatesHydraulicsMemMod
                       
    
    
+   integer, parameter, public :: don = 1
+   integer, parameter, public :: doff = -1     
+   integer, parameter, public :: dtrimming = 0
+   
+      
    ! Derived parameters
    ! ----------------------------------------------------------------------------------------------
    
@@ -286,6 +291,20 @@ module FatesHydraulicsMemMod
      real(r8) :: psi_ag(n_hypool_ag)             ! water potential in aboveground compartments                       [MPa]
      real(r8) :: psi_troot                       ! water potential in belowground compartments                       [MPa]
      real(r8),allocatable :: psi_aroot(:)         ! water potential in absorbing roots                                [MPa]
+
+     ! Junyan added for hydro drought leaf trimming routine  08-01, 2025 
+     real(r8) :: psi_troot_dailyacc                        ! accumulated water potential in belowground compartments  [MPs]
+     real(r8) :: psi_troot_dailymean                        ! mean daily water potential in belowground compartments    [MPa]    
+     real(r8) :: psi_leaf_dailyacc                         ! accumulated water potential of leaf  [MPs]
+     real(r8) :: psi_leaf_dailymean                        ! mean daily water potential of leaf    [MPa]
+     integer  :: psi_acc_nsteps                            ! number of timesteps accumulated into psi_*_dailyacc today (for correct daily mean)  Junyan/fix
+     real(r8) :: frac_trim                                  ! proportion of forliage to be trimmed         [0-1]
+     
+     integer :: wetdays              ! number of continues days the cohor does not experience water stress [day]
+     integer :: dleaf_stat = don     ! index indicating drought leaf status  1: leafof, -1 : leafoff, 0: trimming. Default-init to don so it is never undefined on copied cohorts (needed for the .and. gate in PRTAllometricCarbonMod)
+     integer :: dleafon_days         ! days since leaf on in drought leaf trimming routine     [day] 
+     integer :: dleafoff_days        ! days since leaf off in drought leaf trimming routine     [day] 
+     
 
      ! Diagnostic, fraction of total conductivity
      real(r8) :: ftc_ag(n_hypool_ag)              ! ... in above-ground compartments [-]

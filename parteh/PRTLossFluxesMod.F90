@@ -64,6 +64,9 @@ module PRTLossFluxesMod
   public :: PRTBurnLosses
   public :: PRTPhenologyFlush
   public :: PRTReproRelease
+  
+  ! Junyan added
+  
 
 contains
 

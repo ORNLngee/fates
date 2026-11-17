@@ -1240,11 +1240,13 @@ contains
 
    ! ====================================================================================
 
-   subroutine DailyPRTBase(this,dayscleafoff,daysdleafoff)
+   subroutine DailyPRTBase(this,dayscleafoff,daysdleafoff,dleaf_stat)
       
       class(prt_vartypes) :: this
       integer,intent(in) :: dayscleafoff             ! the number of days since cold leaf off, Junyan added
       integer,intent(in) :: daysdleafoff             ! the number of days since drought leaf off, Junyan added
+      ! Junyan added
+      integer,intent(in)  :: dleaf_stat              ! Hydro drought deciduouos leaf onoff index,         
       
       write(fates_log(),*)'Daily PRT Allocation must be extended'
       call endrun(msg=errMsg(sourcefile, __LINE__))

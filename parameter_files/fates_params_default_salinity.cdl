@@ -545,9 +545,9 @@ variables:
 	double fates_z0mr(fates_pft) ;
 		fates_z0mr:units = "unitless" ;
 		fates_z0mr:long_name = "Ratio of momentum roughness length to canopy top height" ;
-        double fates_hlm_pft_map(fates_hlm_pftno, fates_pft) ;
-                fates_hlm_pft_map:units = "area fraction" ;
-                fates_hlm_pft_map:long_name = "In fixed biogeog mode, fraction of HLM area associated with each FATES PFT" ;
+    double fates_hlm_pft_map(fates_hlm_pftno, fates_pft) ;
+        fates_hlm_pft_map:units = "area fraction" ;
+        fates_hlm_pft_map:long_name = "In fixed biogeog mode, fraction of HLM area associated with each FATES PFT" ;
 	double fates_fire_FBD(fates_litterclass) ;
 		fates_fire_FBD:units = "kg Biomass/m3" ;
 		fates_fire_FBD:long_name = "fuel bulk density" ;
@@ -664,7 +664,7 @@ variables:
 		fates_init_litter:long_name = "Initialization value for litter pool in cold-start (NOT USED)" ;
 	double fates_leaf_stomatal_model ;
 		fates_leaf_stomatal_model:units = "unitless" ;
- 		fates_leaf_stomatal_model:long_name = "switch for choosing between Ball-Berry (1) stomatal conductance model and Medlyn (2) model, Junyan's Ball-Berry version(3), and Medlyn version (4)" ;
+		fates_leaf_stomatal_model:long_name = "switch for choosing between Ball-Berry (1) stomatal conductance model and Medlyn (2) model, Junyan's Ball-Berry version(3), Medlyn version (4), and LWP controlled model (5)" ;
 	double fates_logging_coll_under_frac ;
 		fates_logging_coll_under_frac:units = "fraction" ;
 		fates_logging_coll_under_frac:long_name = "Fraction of stems killed in the understory when logging generates disturbance" ;
@@ -759,6 +759,21 @@ variables:
 		fates_vai_width_increase_factor:units = "unitless" ;
 		fates_vai_width_increase_factor:long_name = "factor by which each leaf+stem scattering element increases in VAI width (1 = uniform spacing) (NOT USED)" ;
 
+	double fates_hydr_sigma_LWP(fates_pft) ;
+		fates_hydr_sigma_LWP:units = "MPa" ;
+		fates_hydr_sigma_LWP:long_name = "stardard deviation of normal distribution of leaf water potential" ;
+	double fates_hydr_LWP_cr(fates_pft) ;
+		fates_hydr_LWP_cr:units = "MPa" ;
+		fates_hydr_LWP_cr:long_name = "Critical threshold water potential used to determine proportion of drought leaf trimming" ;
+	double fates_hydr_psi_cr(fates_pft) ;
+		fates_hydr_psi_cr:units = "MPa" ;
+		fates_hydr_psi_cr:long_name = "water potential above which plant does not experience water stress - leaf on parameter" ;
+	double fates_hydr_wetdays_thr(fates_pft) ;
+		fates_hydr_wetdays_thr:units = "day" ;
+		fates_hydr_wetdays_thr:long_name = "number of continues wet days (no drought stress days) required for trigging leaf on" ;
+	double fates_hydr_stress_trim(fates_pft) ;
+		fates_hydr_stress_trim:units = "logical flag" ;
+		fates_hydr_stress_trim:long_name = "Binary flag for drought leaf trimming habit" ;
  	double fates_hydr_rt_exl(fates_pft) ;
  		fates_hydr_rt_exl:units = "ratio" ;
  		fates_hydr_rt_exl:long_name = "root salt exclusion ratio" ;
@@ -1495,7 +1510,7 @@ data:
 
  fates_init_litter = 0.05 ;
 
- fates_leaf_stomatal_model = 1 ;
+ fates_leaf_stomatal_model = 5 ;
 
  fates_logging_coll_under_frac = 0.55983 ;
 
@@ -1517,7 +1532,7 @@ data:
 
  fates_maintresp_model = 1 ;
 
- fates_mort_disturb_frac = 1 ;
+ fates_mort_disturb_frac = 0 ;
 
  fates_mort_understorey_death = 0.55983 ;
 
@@ -1559,6 +1574,16 @@ data:
 
  fates_vai_width_increase_factor = 1 ;
  
+ fates_hydr_sigma_LWP = 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6 ;
+    
+ fates_hydr_LWP_cr = -1.5, -1.5, -1.5, -1.5, -1.5, -1.5, -1.5, -1.5, -1.5, -1.5, -1.5, -1.5 ;    
+    
+ fates_hydr_psi_cr = -0.5, -0.5, -0.5, -0.5, -0.5, -0.5, -0.5, -0.5, -0.5, -0.5, -0.5, -0.5 ;
+    
+ fates_hydr_wetdays_thr = 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5 ;    
+    
+ fates_hydr_stress_trim = 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 ;       
+
  fates_hydr_k_salex = 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.1, 0.1, 0.1 ;
    
  fates_hydr_frt_loss_coe = 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 ;
